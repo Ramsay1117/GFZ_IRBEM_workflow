@@ -13,6 +13,7 @@ import matplotlib.image as mpimg
 import os
 import sys
 from glob import glob
+from pathlib import Path
 
 import matplotlib.dates as mdates
 
@@ -64,20 +65,31 @@ def progress_bar(i, n, prefix="Rendering"):
         sys.stdout.write("\n")
 
 from data_management.io.kp.read_kp_from_multiple_models import read_kp_from_multiple_models
-import os
-os.environ.setdefault("RT_KP_NIEMEGK_STREAM_DIR", "/Users/ramsay/IRBEM/data/niemegk_kp")
-os.environ.setdefault("OMNI_LOW_RES_STREAM_DIR", "/Users/ramsay/IRBEM/data/omni_low_res")
-os.environ.setdefault("RT_KP_ENSEMBLE_STREAM_DIR", "/Users/ramsay/IRBEM/data/ensemble_kp")
-os.environ.setdefault("RT_KP_SWPC_STREAM_DIR", "/Users/ramsay/IRBEM/data/swpc_kp")
-os.environ.setdefault("KP_ENSEMBLE_OUTPUT_DIR", "/Users/ramsay/IRBEM/data/ensemble_kp")
-# Optional ARASE data sources (set one of these to use real orbit)
-# Use a default ARASE_PICKLE path, but allow override
-os.environ.setdefault("ARASE_PICKLE", "/Users/ramsay/IRBEM/python/arase_XEP_20250701to20250731_xGEO_ver4.pickle")
+
+# ---- Portable data-root handling ----
+# Prefer an explicit IRBEM_DATA_ROOT env var; else default to <repo>/data next to this script
+# (Assumes the project structure is .../IRBEM/<repo subdirs> and this file lives under .../IRBEM/python/IRBEM)
+try:
+    _here = Path(__file__).resolve()
+    _repo_root = _here.parents[2] if len(_here.parents) > 2 else _here.parent
+except Exception:
+    _repo_root = Path.cwd()
+DATA_ROOT = Path(os.environ.get("IRBEM_DATA_ROOT", str(_repo_root / "data")))
+
+# Set defaults only if not already provided by the environment
+os.environ.setdefault("RT_KP_NIEMEGK_STREAM_DIR", str(DATA_ROOT / "niemegk_kp"))
+os.environ.setdefault("OMNI_LOW_RES_STREAM_DIR",  str(DATA_ROOT / "omni_low_res"))
+os.environ.setdefault("RT_KP_ENSEMBLE_STREAM_DIR", str(DATA_ROOT / "ensemble_kp"))
+os.environ.setdefault("RT_KP_SWPC_STREAM_DIR",    str(DATA_ROOT / "swpc_kp"))
+os.environ.setdefault("KP_ENSEMBLE_OUTPUT_DIR",   str(DATA_ROOT / "ensemble_kp"))
+
+# Optional ARASE data sources (leave empty by default; auto-discovery below will try to find one)
+os.environ.setdefault("ARASE_PICKLE", "")
 # If an alternate variable is provided, mirror it to ARASE_PICKLE
 if os.environ.get("ARASE_PKL"):
     os.environ["ARASE_PICKLE"] = os.environ["ARASE_PKL"]
-# os.environ.setdefault("ARASE_ORBIT_CSV", "/Users/ramsay/IRBEM/data/arase/arase_orbit_geo.csv")
-# os.environ.setdefault("ARASE_TLE_PATH", "/Users/ramsay/IRBEM/data/arase/arase.tle")
+# os.environ.setdefault("ARASE_ORBIT_CSV", str(DATA_ROOT / "arase" / "arase_orbit_geo.csv"))
+# os.environ.setdefault("ARASE_TLE_PATH",   str(DATA_ROOT / "arase" / "arase.tle"))
 
 # --- Helper to auto-discover ARASE pickle if the default path doesn't exist ---
 def _discover_arase_pickle():
@@ -89,6 +101,8 @@ def _discover_arase_pickle():
             os.path.expanduser("~/IRBEM/python"),
             os.path.expanduser("~/IRBEM/data/arase"),
             os.path.dirname(os.environ.get("ARASE_PICKLE", "")),
+            str(DATA_ROOT),
+            str(DATA_ROOT / "arase"),
         ]
         candidates = []
         for d in search_dirs:
@@ -127,8 +141,10 @@ if not kp_df.empty:
 kp_source_info = {'model': 'default'}
 
 # Save Kp data to CSV
-save_dir = os.path.dirname(__file__)
-csv_path = os.path.join(save_dir, "kp_data_reference.csv")
+save_dir = Path(__file__).resolve().parent
+outputs_dir = save_dir / "outputs"
+outputs_dir.mkdir(exist_ok=True)
+csv_path = outputs_dir / "kp_data_reference.csv"
 kp_df.to_csv(csv_path)
 
 
@@ -470,9 +486,9 @@ if SHOW_ARASE:
         r_re = r_km / Re_km
         return pd.DataFrame(r_re, index=times_utc, columns=["x", "y", "z"])
 
-    ARASE_PICKLE = os.environ.get("ARASE_PICKLE", "/Users/ramsay/IRBEM/python/IRBEM/arase_XEP_20250701to20250731_xGEO_ver4.pickle")
-    ARASE_CSV    = os.environ.get("ARASE_ORBIT_CSV", "")
-    ARASE_TLE    = os.environ.get("ARASE_TLE_PATH", "")
+    ARASE_PICKLE = os.environ.get("ARASE_PICKLE", "")
+    ARASE_CSV    = os.environ.get("ARASE_ORBIT_CSV", str(DATA_ROOT / "arase" / "arase_orbit_geo.csv"))
+    ARASE_TLE    = os.environ.get("ARASE_TLE_PATH",   str(DATA_ROOT / "arase" / "arase.tle"))
 
     arase_df = None
     ARASE_PICKLE = os.environ.get("ARASE_PICKLE", ARASE_PICKLE)
@@ -1420,7 +1436,8 @@ def draw_orientation_hud(fig, frame_time):
 anim = FuncAnimation(fig, update, frames=len(kp_df), interval=240)
 suffix = "KPOVR" if USE_FAKE_KP else kp_source_info['model']
 output_filename = f"{input_system}---{output_system}_{selected_model}_{suffix}.mp4"
-print(f"💾 Saving animation to {output_filename} ...")
-anim.save(output_filename, writer=FFMpegWriter(fps=3, bitrate=1800), dpi=100)
-print(f"✅ Animation saved: {output_filename}")
+video_path = outputs_dir / output_filename
+print(f"💾 Saving animation to {video_path} ...")
+anim.save(str(video_path), writer=FFMpegWriter(fps=3, bitrate=1800), dpi=100)
+print(f"✅ Animation saved: {video_path}")
 plt.show()

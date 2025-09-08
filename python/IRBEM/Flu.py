@@ -18,7 +18,10 @@ from glob import glob
 from datetime import datetime, timezone
 from typing import Optional
 import urllib.request
+
 from pathlib import Path
+import json
+import argparse
 
 # Optional: silence legacy np.datetime64 timezone warnings
 import warnings
@@ -179,16 +182,104 @@ EARTH_ROT_FRAMES = 24
 EARTH_RADIUS_RE = 1.0
 # Keep a fixed cavity slightly larger than Earth; no environment overrides
 DONUT_HOLLOW_RE = 2.2
-# ARASE data env (kept from your working script)
-os.environ["RT_KP_NIEMEGK_STREAM_DIR"] = "/Users/ramsay/IRBEM/data/niemegk_kp"
-os.environ["OMNI_LOW_RES_STREAM_DIR"] = "/Users/ramsay/IRBEM/data/omni_low_res"
-os.environ["RT_KP_ENSEMBLE_STREAM_DIR"] = "/Users/ramsay/IRBEM/data/ensemble_kp"
-os.environ["RT_KP_SWPC_STREAM_DIR"] = "/Users/ramsay/IRBEM/data/swpc_kp"
-os.environ["KP_ENSEMBLE_OUTPUT_DIR"] = "/Users/ramsay/IRBEM/data/ensemble_kp"
-os.environ.setdefault("ARASE_PICKLE", "/Users/ramsay/IRBEM/python/arase_XEP_20250701to20250731_xGEO_ver4.pickle")
-# --- VERB-4D env config ---
-os.environ["VERB4D_DIR"] = "/Users/ramsay/IRBEM/data/verb"
-os.environ["VERB4D_DATE"] = "20250809,20250810"
+
+# --- Configurable paths (user-editable without touching code) ---
+# You can provide a JSON config file with any of these keys. Default lookup order is:
+# 1) Command-line --config path or IRBEM_CONFIG env var
+# 2) Environment variables (e.g., export VERB4D_DIR=/path)
+# 3) JSON file next to this script: Flu.config.json (if present)
+# 4) Built-in safe defaults below
+#
+# Example Flu.config.json:
+# {
+#   "VERB4D_DIR": "/data/verb",
+#   "VERB4D_DATE": "20250809,20250810",
+#   "RT_KP_NIEMEGK_STREAM_DIR": "/data/niemegk_kp",
+#   "OMNI_LOW_RES_STREAM_DIR": "/data/omni_low_res",
+#   "RT_KP_ENSEMBLE_STREAM_DIR": "/data/ensemble_kp",
+#   "RT_KP_SWPC_STREAM_DIR": "/data/swpc_kp",
+#   "KP_ENSEMBLE_OUTPUT_DIR": "/data/ensemble_kp",
+#   "ARASE_PICKLE": "/data/arase/arase_XEP_20250701to20250731_xGEO_ver4.pickle"
+# }
+
+# Built-in defaults are intentionally generic and cross-platform friendly (no usernames)
+_DEFAULTS = {
+    "VERB4D_DIR": "",
+    "VERB4D_DATE": "",
+    "RT_KP_NIEMEGK_STREAM_DIR": "",
+    "OMNI_LOW_RES_STREAM_DIR": "",
+    "RT_KP_ENSEMBLE_STREAM_DIR": "",
+    "RT_KP_SWPC_STREAM_DIR": "",
+    "KP_ENSEMBLE_OUTPUT_DIR": "",
+    "ARASE_PICKLE": "",
+}
+
+# Allow a --config flag when running this script directly (optional)
+# If not provided, we fall back to IRBEM_CONFIG env var or Flu.config.json in this folder.
+_CONFIG_FILE_CLI = None
+if __name__ == "__main__":
+    try:
+        _ap = argparse.ArgumentParser(add_help=False)
+        _ap.add_argument("--config", type=str, default=None)
+        _args, _ = _ap.parse_known_args()
+        _CONFIG_FILE_CLI = _args.config
+    except Exception:
+        _CONFIG_FILE_CLI = None
+
+# Resolve a config path
+_SCRIPT_DIR = os.path.dirname(__file__)
+_CONFIG_PATH = (
+    _CONFIG_FILE_CLI
+    or os.environ.get("IRBEM_CONFIG")
+    or os.path.join(_SCRIPT_DIR, "Flu.config.json")
+)
+
+# Load JSON if available
+_CONFIG_JSON = {}
+try:
+    if _CONFIG_PATH and os.path.isfile(_CONFIG_PATH):
+        with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+            _CONFIG_JSON = json.load(f) or {}
+except Exception as _e_cfg:
+    print(f"[config] Warning: failed to read {_CONFIG_PATH}: {_e_cfg}")
+    _CONFIG_JSON = {}
+
+# Helper: get a setting with priority ENV > JSON > DEFAULTS
+_def_get = _DEFAULTS.get
+_cfg_get = _CONFIG_JSON.get
+
+def _get_setting(key: str) -> str:
+    v = os.environ.get(key)
+    if v is not None and str(v).strip() != "":
+        return v
+    v = _cfg_get(key)
+    if v is not None and str(v).strip() != "":
+        return str(v)
+    return str(_def_get(key, ""))
+
+# Optionally project JSON settings into environment *only if* not already set,
+# so downstream code that uses os.environ.get(...) continues to work
+for _k in _DEFAULTS.keys():
+    if not os.environ.get(_k):
+        _val = _get_setting(_k)
+        if _val:
+            os.environ[_k] = _val
+
+# Friendly log (first run) to show where settings came from
+try:
+    if VERBOSE:
+        print("[config] using:")
+        for _k in sorted(_DEFAULTS.keys()):
+            _src = (
+                "ENV" if os.environ.get(_k) else
+                "JSON" if _CONFIG_JSON.get(_k) else
+                "DEFAULT"
+            )
+            print(f"  - {_k}: '{_get_setting(_k)}'  ({_src})")
+        if _CONFIG_PATH and os.path.isfile(_CONFIG_PATH):
+            print(f"[config] file: {_CONFIG_PATH}")
+except Exception:
+    pass
 
 # =============================================================================
 # Utilities
@@ -765,10 +856,8 @@ def _discover_arase_pickle():
 _disc = os.environ.get("ARASE_PICKLE", "")
 if (not _disc) or (not os.path.isfile(_disc)):
     _found = _discover_arase_pickle()
-    if _found:
-        os.environ["ARASE_PICKLE"] = _found
-        if VERBOSE:
-            print(f"🔎 Auto-selected ARASE_PICKLE: {_found}")
+    if _found and VERBOSE:
+        print(f"🔎 Found ARASE pickle candidate: {_found} (set ARASE_PICKLE to use)")
 
 # =============================================================================
 # Plot setup (hard-aligned layout)
