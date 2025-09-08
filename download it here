@@ -1,0 +1,74 @@
+
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib import colors
+
+def plot_donut_flux_cloud(ax, field_line_points, flux_value, config):
+    if field_line_points.shape[0] == 0:
+        return
+
+    mirrored_points = []
+    signs = [+1, -1]
+    for sx in signs:
+        for sy in signs:
+            for sz in signs:
+                mirrored = field_line_points * np.array([[sx, sy, sz]])
+                mirrored_points.append(mirrored)
+
+    mirrored_points = np.vstack(mirrored_points)
+    flux_array = np.full(mirrored_points.shape[0], flux_value)
+    log_flux = np.log10(flux_array)
+
+    norm = colors.Normalize(vmin=config['flux_range'][0], vmax=config['flux_range'][1])
+    cmap = plt.get_cmap(config.get('colormap', 'jet'))
+    mapped_colors = cmap(norm(log_flux))
+
+    scale = config.get('point_scale', 10)
+    sizes = scale * np.ones_like(log_flux)
+
+    ax.scatter(
+        mirrored_points[:, 0], mirrored_points[:, 1], mirrored_points[:, 2],
+        s=sizes,
+        c=mapped_colors,
+        alpha=config.get('alpha', 0.5),
+        edgecolors='none',
+        depthshade=False
+    )
+
+    if not hasattr(ax, '_donut_colormap'):
+        mappable = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
+        mappable.set_array([])
+        cb = plt.colorbar(mappable, ax=ax, orientation='horizontal', pad=0.1, shrink=0.6)
+        cb.set_label(r"log$_{10}$ J (cm$^{-2}$ s$^{-1}$ sr$^{-1}$ keV$^{-1}$)", color='white', fontsize=8)
+        cb.ax.xaxis.set_tick_params(color='white', labelcolor='white')
+        cb.outline.set_edgecolor('white')
+        for spine in cb.ax.spines.values():
+            spine.set_edgecolor('white')
+        ax._donut_colormap = cb
+
+def trace_and_plot_donut_cloud(ax, model, coord, times, X_geo, Y_geo, Z_geo, input_system, output_system, frame, kp_now):
+    traced_count = 0
+    for idx in range(len(X_geo.flatten())):
+        x, y, z = X_geo.flatten()[idx], Y_geo.flatten()[idx], Z_geo.flatten()[idx]
+        seed_trace = np.array([x, y, z])
+        t = times[frame]
+        X = {'dateTime': t, 'x1': float(seed_trace[0]), 'x2': float(seed_trace[1]), 'x3': float(seed_trace[2])}
+        maginput = {'Kp': kp_now * 10}
+        try:
+            out = model.trace_field_line(X, maginput, R0=2.0)
+            traced_pos = out['POSIT']
+            if traced_pos.shape[0] < 10:
+                continue
+            times_irbem = [np.datetime64(t, 's').astype('O')] * traced_pos.shape[0]
+            transformed_pos = coord.transform(times_irbem, traced_pos, "GEO", output_system)
+            dummy_flux = 1e4 + 2e4 * np.random.rand()
+            plot_donut_flux_cloud(ax, transformed_pos, dummy_flux, config={
+                'alpha': 0.35,
+                'point_scale': 6,
+                'colormap': 'jet',
+                'flux_range': [2, 6]
+            })
+            traced_count += 1
+        except Exception:
+            continue
+    print(f"✅ Traced and plotted {traced_count} field lines with dummy flux.")

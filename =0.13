@@ -1,0 +1,6 @@
+Requirement already satisfied: vispy in /Users/ramsay/irbem-env/lib/python3.13/site-packages (0.15.2)
+Requirement already satisfied: numpy in /Users/ramsay/irbem-env/lib/python3.13/site-packages (from vispy) (2.2.5)
+Requirement already satisfied: freetype-py in /Users/ramsay/irbem-env/lib/python3.13/site-packages (from vispy) (2.5.1)
+Requirement already satisfied: hsluv in /Users/ramsay/irbem-env/lib/python3.13/site-packages (from vispy) (5.0.4)
+Requirement already satisfied: kiwisolver in /Users/ramsay/irbem-env/lib/python3.13/site-packages (from vispy) (1.4.8)
+Requirement already satisfied: packaging in /Users/ramsay/irbem-env/lib/python3.13/site-packages (from vispy) (25.0)

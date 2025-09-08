@@ -1,0 +1,136 @@
+
+\documentclass[11pt]{article}
+\usepackage{geometry}
+\geometry{margin=1in}
+\usepackage{color}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    pdftitle={IRBEM Magnetosphere Animation Script Documentation},
+    pdfauthor={Yogesh Raam},
+}
+
+\titleformat{\section}{\normalfont\Large\bfseries}{\thesection}{1em}{}
+
+\definecolor{codegray}{gray}{0.95}
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{codegray},
+    commentstyle=\color{gray}\itshape,
+    keywordstyle=\color{blue},
+    numberstyle=\tiny\color{gray},
+    stringstyle=\color{orange},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    numbers=left,
+    numbersep=5pt,
+    showstringspaces=false,
+    tabsize=4,
+    captionpos=b
+}
+\lstset{style=mystyle}
+
+\title{Documentation: Magnetosphere Visualization and Animation Script}
+\author{Yogesh Raam}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section*{Overview}
+This document provides a structured breakdown and explanation of the Python script designed to create animated 3D visualizations of the Earth's magnetosphere using the IRBEM library. It includes loading Kp index data from multiple models, performing coordinate transformations, and tracing magnetic field lines in space physics simulations.
+
+\section{Dependencies and Setup}
+\begin{lstlisting}[language=Python]
+from datetime import datetime, timedelta
+import numpy as np
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
+from matplotlib.animation import FuncAnimation, FFMpegWriter
+from IRBEM import MagFields, Coords
+from matplotlib import colors
+import matplotlib.image as mpimg
+import os
+import pandas as pd
+# Kp data sources
+from data_management.io.kp.omni import KpOMNI
+from data_management.io.kp.niemegk import KpNiemegk
+from data_management.io.kp.ensemble import KpEnsemble
+from data_management.io.kp.swpc import KpSWPC
+\end{lstlisting}
+
+This block loads the required modules including plotting, file I/O, and space physics libraries. The IRBEM wrapper is used for magnetic field line tracing and coordinate transformations.
+
+\section{Kp Data Acquisition}
+Multiple Kp models are queried in order of preference. The script attempts to fetch the most complete and highest-priority data available for a given date range:
+\begin{lstlisting}[language=Python]
+models = [("OMNI", KpOMNI), ("Niemegk", KpNiemegk), ("Ensemble", KpEnsemble), ("SWPC", KpSWPC)]
+...
+for name, Model in models:
+    try:
+        model = Model()
+        kp_df_candidate = model.read(start, end, download=True)
+        ...
+\end{lstlisting}
+
+It saves the Kp data as a CSV and logs the source used for later inspection.
+
+\section{Coordinate Systems and Field Model}
+Coordinate systems (GEO, SM, GSM, etc.) and the magnetic field model (e.g., T89, T96) are initialized:
+\begin{lstlisting}[language=Python]
+input_system = "GSM"
+output_system = "GEO"
+model = MagFields(kext="T89", ...)
+\end{lstlisting}
+
+\section{Seed Points for Field Line Tracing}
+Seed points are defined in polar form along magnetic equator rings and transformed as needed:
+\begin{lstlisting}[language=Python]
+Rs = np.array([6])
+lons = np.linspace(0, 345, 18)
+\end{lstlisting}
+
+\section{Earth Rotation and Texture Mapping}
+Earth is rendered as a textured sphere and rotated to simulate planetary spin:
+\begin{lstlisting}[language=Python]
+earth_texture = mpimg.imread(texture_path)
+...
+x_spin = Rz[0, 0]*x0 + Rz[0, 1]*y0
+\end{lstlisting}
+
+\section{Animation Loop and Updates}
+The \texttt{update()} function animates the frame, updates satellite and field line traces:
+\begin{lstlisting}[language=Python]
+def update(frame):
+    kp_now = kp_df.iloc[frame]['kp']
+    ...
+    out = model.trace_field_line(X, maginput, R0=2.0)
+\end{lstlisting}
+
+This includes rendering:
+\begin{itemize}
+    \item Magnetic field lines
+    \item GEO satellite orbit and trail
+    \item Earth’s dipole axis
+    \item Sun-Earth line (Sunline)
+\end{itemize}
+
+\section{Output and Saving}
+\texttt{FuncAnimation} is used to render and save the output video:
+\begin{lstlisting}[language=Python]
+anim.save(output_filename, writer=FFMpegWriter(fps=6, bitrate=1800), dpi=100)
+\end{lstlisting}
+
+\section*{Conclusion}
+This script enables comprehensive visualization of space weather features using IRBEM and real-world data, ideal for geospace research, outreach, or teaching.
+
+\end{document}

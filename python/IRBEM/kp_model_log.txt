@@ -1,0 +1,12 @@
+Kp model used for visualization: OMNI
+
+Files used:
+  - None
+
+Models that returned valid data:
+  - OMNI
+  - Niemegk
+
+Models that did NOT return valid data:
+  - Ensemble
+  - SWPC

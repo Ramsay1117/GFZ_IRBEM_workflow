@@ -1,0 +1,299 @@
+
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{caption}\n\usepackage{seqsplit}\n% Break long monospaced tokens nicely\n\newcommand{\var}[1]{\texttt{\seqsplit{#1}}}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.multipart, calc}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!50!black,
+    urlcolor=blue!60!black,
+    citecolor=blue!50!black
+}
+
+\lstdefinestyle{py}{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{green!50!black},
+  commentstyle=\color{gray}\itshape,
+  showstringspaces=false,
+  frame=single,
+  rulecolor=\color{black!30},
+  breaklines=true,
+  tabsize=2,
+  columns=fullflexible
+}
+
+\newcommand{\re}{R_\mathrm{E}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{Technical Breakdown of \texttt{B\_field\_visualization\_IRBEM.py}}
+\author{Prepared for distribution}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{High-Level Purpose}
+This script produces a GFZ-style two-panel animation:
+\begin{itemize}[noitemsep,topsep=0pt]
+  \item \textbf{Left panel (3-D):} Textured, spinning Earth aligned to the dipole axis; an Earth--Sun line corresponding to $+X$ in GSE (transformed into the chosen output frame); an optional translucent equatorial plane; and bundles of magnetic field lines traced from Sun-fixed GSM equatorial seeds across multiple $L$-shells.
+  \item \textbf{Right panel:} A Kp timeline with qualitative bands, filled area, a smoothed median, local peak markers, and a moving vertical cursor synced to the animation frame.
+\end{itemize}
+The animation iterates over the Kp-index timeline and exports an MP4 with fixed camera, limits, and aesthetics mimicking GFZ plots.
+
+
+\section{Repository Layout, Directories, and Environment Variables}
+The script configures reasonable defaults for data directories via environment variables (override externally if needed). Table~\ref{tab:env} summarizes these.
+
+\begin{table}[h]
+\centering
+\captionsetup{justification=centering}
+\caption{Key environment variables and default directories.}
+\label{tab:env}
+\begingroup
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.34\linewidth} >{\raggedright\arraybackslash}p{0.28\linewidth} >{\raggedright\arraybackslash}p{0.33\linewidth}}
+\hline
+\textbf{Variable} & \textbf{Purpose} & \textbf{Default in Script} \\
+\hline
+{\ttfamily\footnotesize \seqsplit{RT_KP_NIEMEGK_STREAM_DIR}} & Niemegk Kp local cache/source & \path{/Users/ramsay/IRBEM/data/niemegk_kp} \\
+{\ttfamily\footnotesize \seqsplit{OMNI_LOW_RES_STREAM_DIR}} & OMNI low-res stream & \path{/Users/ramsay/IRBEM/data/omni_low_res} \\
+{\ttfamily\footnotesize \seqsplit{RT_KP_ENSEMBLE_STREAM_DIR}} & Ensemble Kp local cache & \path{/Users/ramsay/IRBEM/data/ensemble_kp} \\
+{\ttfamily\footnotesize \seqsplit{RT_KP_SWPC_STREAM_DIR}} & SWPC Kp local cache & \path{/Users/ramsay/IRBEM/data/swpc_kp} \\
+{\ttfamily\footnotesize \seqsplit{KP_ENSEMBLE_OUTPUT_DIR}} & Ensemble Kp output dir & \path{/Users/ramsay/IRBEM/data/ensemble_kp} \\
+{\ttfamily\footnotesize \seqsplit{ARASE_PICKLE}} & ARASE orbit (xGEO, pickle) & \path{/Users/ramsay/IRBEM/python/arase_XEP_20250701to20250731_xGEO_ver4.pickle} \\
+{\ttfamily\footnotesize \seqsplit{ARASE_ORBIT_CSV}} & Alternative ARASE CSV & unset (optional) \\
+{\ttfamily\footnotesize \seqsplit{ARASE_TLE_PATH}} & ARASE TLE file for Skyfield & unset (optional) \\
+{\ttfamily\footnotesize \seqsplit{IRBEM_VERBOSE}} & Verbose diagnostics & 0 (off) \\
+{\ttfamily\footnotesize \seqsplit{IRBEM_DEBUG_SEEDS}} & Plot seed markers & 0 (off) \\
+{\ttfamily\footnotesize \seqsplit{KP_OVERRIDE}} & Force Kp value & unset (optional) \\
+\hline
+\end{tabular}
+\endgroup
+\end{table}
+
+\paragraph{Auto-discovery:} The helper \texttt{\string\_discover\_arase\_pickle()} searches several folders (script's directory, \texttt{\string~{}/IRBEM/python/IRBEM}, \texttt{\string~{}/IRBEM/python}, \texttt{\string~{}/IRBEM/data/arase}) for recent ARASE pickle files and sets \texttt{ARASE\_PICKLE} if the configured path is missing.
+\section{Data Acquisition and Preprocessing (Kp)}
+\subsection{Function Call}
+\begin{lstlisting}[style=py]
+from data_management.io.kp.read_kp_from_multiple_models import (
+    read_kp_from_multiple_models
+)
+
+start = datetime(2025, 8, 14, tzinfo=timezone.utc)
+end   = datetime(2025, 8, 17, tzinfo=timezone.utc)
+
+kp_df = read_kp_from_multiple_models(start_time=start, end_time=end, download=True)
+if not kp_df.empty:
+    kp_df = kp_df.infer_objects(copy=False).resample("1h").interpolate("linear")
+\end{lstlisting}
+
+\subsection{What Happens Internally}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item The helper iterates through multiple Kp providers (OMNI, Niemegk, Ensemble, SWPC), guided by the directory environment variables in Table~\ref{tab:env}.
+  \item If files are missing and \texttt{download=True}, the function attempts retrieval from GFZ/PAGER endpoints for the specified window.
+  \item The result is a \texttt{pandas.DataFrame} with a \texttt{DatetimeIndex} and a numerical \texttt{kp} column.
+\end{itemize}
+
+\subsection{Local Artifacts}
+\begin{lstlisting}[style=py]
+csv_path = os.path.join(os.path.dirname(__file__), "kp_data_reference.csv")
+kp_df.to_csv(csv_path)
+\end{lstlisting}
+A snapshot of the Kp series is saved in the script directory for reproducibility.
+
+\section{Coordinate Frames \& Models}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item \textbf{Input frame for tracing:} \texttt{input\_system="SM"} (mapped to \texttt{sysaxes=4}).
+  \item \textbf{Output frame for plotting:} \texttt{output\_system="GSM"}.
+  \item \textbf{Magnetic field model:} \texttt{selected\_model="T89"}.
+\end{itemize}
+
+\section{Seeds (Magnetic Equator Rings)}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item $L$-shells: \texttt{[3, 4, 5, 6, 7]}.
+  \item Longitudes: 60 samples, $[0^\circ, 360^\circ)$. 
+  \item Constructed directly in GSM on $z=0$, forming Sun-fixed rings that do not rotate with Earth.
+\end{itemize}
+
+\section{Static vs Physical Transforms}
+Two modes are used across elements:
+\begin{description}[leftmargin=1.2cm, style=nextline]
+  \item[\texttt{static\_ref}:] Transform using a fixed reference time $t_0$; geometry does not drift visually (GFZ-style).
+  \item[\texttt{physical}:] Transform per-frame with the current timestamp; geometry updates with true frame rotations.
+\end{description}
+
+\section{Sun Line (Earth to Sun)}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item Defined as the $+X$ axis in GSE, sampled as a half-line $x \in [0, \mathrm{span}]$ with $y=z=0$.
+  \item Transformed to the output frame (GSM) either in \texttt{static\_ref} or \texttt{physical} mode.
+  \item A small in-plane screen tilt ($\sim$4$^\circ$) is applied for GFZ-like diagonal composition; only the camera-facing half is drawn.
+\end{itemize}
+
+\section{Equatorial Plane}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item Plane is $z=0$ in \texttt{PLANE\_FRAME} (default GSM), drawn as a translucent disk of radius $12\,\re$.
+  \item Transformed into the output frame and rendered with a faint cross through the origin (X/Y in the output frame).
+  \item Mode can be \texttt{static\_ref} or \texttt{physical}.
+\end{itemize}
+
+\section{Earth Model and Dipole Alignment}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item A textured sphere is generated (with slight polar cropping to prevent texture pinching).
+  \item A visual spin around the local $Z$ is applied uniformly across frames (cosmetic).
+  \item The SM $+\hat{z}$ direction is transformed to the output frame at the frame time; the sphere is rotated so its local $+\hat{z}$ aligns to that dipole direction.
+\end{itemize}
+
+\section{IRBEM Tracing: Calls and Fallback Signatures}
+\subsection{Wrapper}
+\begin{lstlisting}[style=py]
+def trace_field_line_safe(model, t_py, gsm_seed, kp_now, R0=2.0):
+    # Tries 3 signatures to match IRBEM builds
+\end{lstlisting}
+
+\subsection{Signatures Tried}
+\begin{enumerate}[noitemsep,topsep=2pt]
+  \item \textbf{Dict:} \texttt{trace\_field\_line(X\_dict, mag\_dict, R0)} where \texttt{X\_dict=\{dateTime, x1, x2, x3\}} and \texttt{mag\_dict=\{Kp:10$\times$kp\}}.
+  \item \textbf{List:} \texttt{trace\_field\_line(times\_list, seeds\_list, R0, mag\_list)}.
+  \item \textbf{List+sysaxes:} \texttt{trace\_field\_line(times, seeds, 3, R0, mag\_list)} (explicit sysaxes).
+\end{enumerate}
+The function normalizes any of the supported return types (e.g., \texttt{dict["POSIT"]}, list-of-arrays, \texttt{ndarray}) to a consistent $(N,3)$ array of positions for subsequent transforms.
+
+\section{Per-Frame Update Flow}
+\begin{lstlisting}[style=py]
+def update(frame):
+    kp_now = float(kp_df.iloc[frame]["kp"])
+    draw_static_elements(ax, frame, azim_angle=0)
+    draw_orientation_hud(fig, times[frame])
+    for idx, seed in enumerate(seeds_gsm_static):
+        seed_model = transform_fixed([seed], "GSM", input_system)[0]
+        out = trace_field_line_safe(model, t_py, seed_model, kp_now, R0=2.0)
+        # transform positions to output_system, optional hemisphere clip, plot thin line
+\end{lstlisting}
+
+
+\section{Call-Graph Diagram}
+\begin{figure}[t]
+\centering
+\setlength{\fboxsep}{0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=8mm and 14mm,
+  box/.style={draw, rounded corners, align=center, inner sep=3pt, fill=blue!5},
+  io/.style={draw, rounded corners, align=center, inner sep=3pt, fill=green!5},
+  arr/.style={-{Latex[length=3mm]}}]
+\node[box] (main) {Main Script};
+\node[box, below=of main] (kp) {\texttt{read\_kp\_from\_multiple\_models}\\(dirs \& download)};
+\node[box, below=of kp] (anim) {\texttt{FuncAnimation(..., update, ...)} };
+\node[box, below left=of anim, xshift=-6mm] (static) {\texttt{draw\_static\_elements}\\ Earth, Sun line, plane};
+\node[box, below right=of anim, xshift=6mm] (loop) {Loop seeds $\rightarrow$ trace $\rightarrow$ plot};
+\node[box, below=of loop] (trace) {\texttt{trace\_field\_line\_safe}\\ tries 3 signatures};
+\node[box, below=of static] (coord) {\texttt{Coords.transform}\\ (various frame conversions)};
+\node[io, below=of trace] (mp4) {FFmpegWriter $\rightarrow$ MP4};
+\draw[arr] (main) -- (kp);
+\draw[arr] (kp) -- (anim);
+\draw[arr] (anim) -- (static);
+\draw[arr] (anim) -- (loop);
+\draw[arr] (loop) -- (trace);
+\draw[arr] (static) -- (coord);
+\draw[arr] (loop) -- (coord);
+\draw[arr] (trace) -- (coord);
+\draw[arr] (anim) -- (mp4);
+\end{tikzpicture}%
+}
+\caption{End-to-end call graph of the animation pipeline. Wrapping ensures the figure fits the page width.}
+\end{figure}
+\section{Aesthetics and Axes Styling}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item \texttt{style\_axes\_box()} removes the cage, tick marks, and gridlines for a clean cinematic composition.
+  \item \texttt{CAMERA\_ELEV}, \texttt{CAMERA\_AZIM}, and fixed limits/zoom mimic the GFZ panel framing.
+  \item Cardinal labels and inset triad are optional for orientation.
+\end{itemize}
+
+\section{ARASE Orbit (Gated Off by Default)}
+When enabled (\texttt{SHOW\_ARASE=True}):
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item Load from \texttt{\var{ARASE_PICKLE}} (preferred), else \texttt{\var{ARASE_ORBIT_CSV}}, else propagate from \texttt{\var{ARASE_TLE_PATH}} using Skyfield.
+  \item Normalize units to $\re$ and time index to UTC, then reindex/interpolate to the animation timeline.
+  \item Transform once into the output frame, cache, and render a fading tail with a current-position marker.
+\end{itemize}
+
+\section{Performance Considerations}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item Tracing is the dominant cost: consider thinning longitudes (e.g., every 2nd/3rd) for drafts.
+  \item Cache traces per time step if the Kp window is large and the camera is fixed.
+  \item Keep \texttt{VERBOSE=0} for production renders to avoid console overhead.
+\end{itemize}
+
+\section{Troubleshooting \& Tips}
+\begin{itemize}[noitemsep,topsep=2pt]
+  \item \textbf{FFmpeg not found:} Ensure \texttt{ffmpeg} is on PATH for \texttt{FFMpegWriter}.
+  \item \textbf{Texture missing:} Place \texttt{earth\_texture.jpg} beside the script (or change the path).
+  \item \textbf{IRBEM signature mismatch:} Check verbose logs; adapt to whichever signature your wrapper expects.
+  \item \textbf{Plane ``cube'' clipping:} The disk is oversized and \texttt{clip\_on=false}, so it should extend beyond the axes box; keep limits generous.
+\end{itemize}
+
+\section{Reproducible Run Checklist}
+\begin{enumerate}[noitemsep,topsep=2pt]
+  \item Activate environment with IRBEM \& dependencies installed.
+  \item Set/verify directory env vars in Table~\ref{tab:env} (optional if using defaults).
+  \item Ensure internet access if relying on on-demand Kp downloads.
+  \item Place \texttt{earth\_texture.jpg} next to the script.
+  \item Run the script; MP4 will be saved as \texttt{<input>---<output>_<model>_<suffix>.mp4}.
+\end{enumerate}
+
+\section{Appendix A: Key Configuration Constants (Cheat Sheet)}
+\begin{tabularx}{\linewidth}{Y Y}
+\hline
+\textbf{Constant} & \textbf{Meaning} \\
+\hline
+\texttt{EARTH\_ROT\_FRAMES} & Frames per visual Earth rotation (cosmetic spin) \\
+\texttt{SHOW\_ARASE} & Toggle ARASE orbit I/O and drawing \\
+\texttt{input\_system}/\texttt{output\_system} & Source frame for tracing vs.\ frame for plotting \\
+\texttt{selected\_model} & IRBEM magnetic model (e.g., T89) \\
+\texttt{SUNLINE\_MODE} & \texttt{physical} or \texttt{static\_ref} \\
+\texttt{SUNLINE\_SPAN} & Half-line length for the Earth--Sun line \\
+\texttt{SUNLINE\_SCREEN\_TILT\_DEG} & Small tilt to match GFZ diagonal appearance \\
+\texttt{SHOW\_EQUATOR\_PLANE} & Toggle translucent plane \\
+\texttt{PLANE\_FRAME} & Source frame for $z{=}0$ plane (e.g., GSM or SM) \\
+\texttt{PLANE\_MODE} & \texttt{physical} or \texttt{static\_ref} \\
+\texttt{SHOW\_HEMISPHERE\_ONLY} & Clip lines to north/south (with clean $z{=}0$ intersection) \\
+\texttt{HEMISPHERE\_FRAME} & Frame for $z$-sign test (default SM) \\
+\texttt{CAMERA\_ELEV}/\texttt{CAMERA\_AZIM}/\texttt{CAM\_ZOOM} & Camera view and zoom \\
+\texttt{PLOT\_XLIM}, \texttt{PLOT\_YLIM}, \texttt{PLOT\_ZLIM} & Plot limits in $\re$ \\
+\texttt{VERBOSE}, \texttt{DEBUG\_SEEDS} & Diagnostics and seed debugging \\
+\hline
+\end{tabularx}
+
+\section{Appendix B: Minimal Pseudocode of the Animation Loop}
+\begin{lstlisting}[style=py]
+# 0) Prepare: load kp_df (hourly), build times[], seeds (GSM rings), model, coord
+for frame, t in enumerate(times):
+    kp_now = kp_df['kp'].iloc[frame]
+    # Right panel: move vertical line to current time
+    # Left panel:
+    draw_static_elements(ax, frame)  # Earth, plane, Sun line
+    for seed_GSM in seeds_gsm_static:
+        seed_model = transform_fixed([seed_GSM], "GSM", input_system)[0]
+        line = trace_field_line_safe(model, t, seed_model, kp_now, R0=2.0)
+        pos_plot = coord.transform([t]*len(line), line, "GEO", output_system)  # or GSM->output
+        plot(pos_plot, color=per-L color, alpha=0.35, lw=0.6)
+save_animation_with_ffmpeg()
+\end{lstlisting}
+
+\end{document}

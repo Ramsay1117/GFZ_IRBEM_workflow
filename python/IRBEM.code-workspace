@@ -1,0 +1,12 @@
+{
+	"folders": [
+		{
+			"path": "../.."
+		},
+		{
+			"name": "data_management",
+			"path": "../../data_management"
+		}
+	],
+	"settings": {}
+}

@@ -1,0 +1,91 @@
+
+\documentclass{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{hyperref}
+
+\title{Flux Histogram Subplot in \texttt{3d\_scatter.py}}
+\author{IRBEM Visualization Documentation}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section*{Purpose}
+The histogram subplot in \texttt{3d\_scatter.py} serves to visualize the distribution of flux intensity as a function of radial distance (L-shell), providing a statistical counterpart to the 3D scatter visualization. It helps analyze:
+
+\begin{itemize}
+    \item Particle population concentration at different radial distances,
+    \item The shape and spread of the flux distribution,
+    \item Temporal dynamics like injections, dropouts, or belt compressions.
+\end{itemize}
+
+\section*{Input Data}
+
+\begin{itemize}
+    \item \texttt{Ls} — a 1D array of L-shell values (radial distance from Earth in Earth radii).
+    \item \texttt{log\_vals} — log$_{10}$-transformed flux values at corresponding points.
+\end{itemize}
+
+Both are derived from field lines traced using IRBEM for the magnetic equator seed ring and filtered to include only night-side points ($X_{\text{GSE}} < 0$).
+
+\section*{Histogram Construction}
+
+The 2D histogram is generated using the following logic:
+
+\begin{verbatim}
+hist = ax_flux.hist2d(
+    Ls,
+    log_vals,
+    bins=[30, 30],
+    cmap='plasma',
+    norm=colors.Normalize(vmin=np.min(log_vals), vmax=np.max(log_vals)),
+    density=True
+)
+\end{verbatim}
+
+\begin{description}
+    \item[Horizontal axis:] L-shell (Earth radii)
+    \item[Vertical axis:] log$_{10}$(Flux)
+    \item[Bin size:] 30 $\times$ 30
+    \item[Color map:] \texttt{plasma}, consistent with 3D flux cloud
+    \item[Density normalization:] Ensures consistent scaling even with varying sample counts
+\end{description}
+
+\section*{Statistical Overlays}
+
+To guide interpretation, the following lines are plotted:
+
+\begin{itemize}
+    \item \textbf{Vertical Lines (L-shell):}
+    \begin{itemize}
+        \item White dashed line for mean L
+        \item Cyan dotted line for median L
+    \end{itemize}
+    \item \textbf{Horizontal Lines (log$_{10}$(Flux)):}
+    \begin{itemize}
+        \item White dashed line for mean flux
+        \item Cyan dotted line for median flux
+    \end{itemize}
+\end{itemize}
+
+These help visualize flux profile symmetry, drift, and evolution across the animation.
+
+\section*{Axis Configuration}
+
+\begin{itemize}
+    \item Background: black
+    \item Labels and ticks: white
+    \item Font size: small (6pt) for compact, readable plots
+    \item Legend: displays line type references
+\end{itemize}
+
+\section*{Integration with Animation}
+The histogram updates every animation frame, synchronized with the 3D scatter panel, to present both spatial and statistical evolution of flux.
+
+\end{document}

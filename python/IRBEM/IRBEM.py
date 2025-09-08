@@ -31,6 +31,7 @@ import pathlib
 import ctypes
 import shutil
 import datetime
+from typing import Self
 import dateutil.parser
 import warnings
 
@@ -56,130 +57,64 @@ extModels = ['None', 'MF75', 'TS87', 'TL87', 'T89', 'OPQ77', 'OPD88', 'T96',
     'OM97', 'T01', 'T01S', 'T04', 'A00', 'T07', 'MT']
 
 class MagFields:
-    """
-    Wrappers for IRBEM's magnetic field functions. 
-        
-    Functions wrapped and tested:
-    make_lstar()
-    drift_shell()
-    find_mirror_point()   
-    find_foot_point()
-    trace_field_line()
-    find_magequator()
-    get_field_multi()
-    get_mlt()
-    
-    Functions wrapped and not tested:
-    None at this time
-    
-    Special functions not in normal IRBEM (no online documentation yet):
-    bounce_period()
-    mirror_point_altitude()
-    
-    Please contact me at msshumko at gmail.com if you have questions/comments
-    or you would like me to wrap a particular function.
-    """
-    def __init__(self, **kwargs):
-        """  
-        When initializing the IRBEM instance, you can provide the path kwarg that 
-        specifies the location of the compiled FORTRAN shared object (.so or .dll) 
-        file, otherwise, it will search for the shared object file in the top-level
-        IRBEM directory.
-
-        Python wrapper error value is -9999 (IRBEM-Lib's Fortan error value is -1E31).
-
-        Parameters
-        ----------
-        path: str or pathlib.Path
-            An optional path to the IRBEM shared object (.so or .dll). If unspecified, it
-            it will search for the shared object file in the top-level IRBEM directory.
-        options: list
-            array(5) of long integer to set some control options on computed values. See the
-            HTML documentation for more information
-        kext: str
-            The external magnetic field model, defaults to OPQ77.
-        sysaxes: str 
-            Set the input coordinate system. By default set to GDZ (alt, lat, long). 
-        verbose: bool
-            Prints a statement prior to running each function. Usefull for debugging in 
-            case Python quietly crashes (likely a wrapper or a Fortran issue).
-        """
-        self.irbem_obj_path = kwargs.get('path', None)
-        self.TMI = kwargs.get('verbose', False)
-        
-        self.path, self._irbem_obj = _load_shared_object(self.irbem_obj_path)
-        
-        # global model parameters, default is OPQ77 model with GDZ coordinate
-        # system. If kext is a string, find the corresponding integer value.
-        kext = kwargs.get('kext', 5)
-        if isinstance(kext, str):
-            try:
-                self.kext = ctypes.c_int(extModels.index(kext))
-            except ValueError as err:
-                raise ValueError("Incorrect external model selected. Valid models are 'None', 'MF75',",
-                    "'TS87', 'TL87', 'T89', 'OPQ77', 'OPD88', 'T96', 'OM97'",
-                    "'T01', 'T04', 'A00'") from err
-        else:
-            self.kext = ctypes.c_int(kext)
-        
-        self.sysaxes = ctypes.c_int(kwargs.get('sysaxes', 0))
-        
-        # If options are not supplied, assume they are all 0's.
-        optionsType =  ctypes.c_int * 5
-        if 'options' in kwargs:
-            self.options = optionsType()
-            for i in range(5):
-                self.options[i] = kwargs['options'][i]
-        else:
-            self.options = optionsType(0,0,0,0,0)
-            
-        # Get the NTIME_MAX value
-        self.NTIME_MAX = ctypes.c_int(-1)
-        self._irbem_obj.get_irbem_ntime_max1_(ctypes.byref(self.NTIME_MAX))
-        return
-        
+    def __init__(self, kext="T96", options=None, sysaxes="SM", verbose=False):
+        self.kext = ctypes.c_int(extModels.index(kext) if isinstance(kext, str) else kext)
+        self.options = (ctypes.c_int * 5)(*(options or [0, 0, 0, 0, 0]))
+        self.sysaxes = ctypes.c_int(sysaxes)  # default to SM=4, GEO=1
+        self.verbose = verbose
+        self.TMI = verbose
+        self.NTIME_MAX = ctypes.c_int(10000)
+        _, self._irbem_obj = _load_shared_object()
     def make_lstar(self, X, maginput):
         """
-        This function allows one to compute magnetic coordinate at any s/c position, 
-        i.e. L, L*, Blocal/Bmirror, Bequator. A set of internal/external field can be selected.
+        Computes magnetic coordinates at a spacecraft position.
 
         Parameters
         ----------
-        X: dict
-            A dictionary that specifies the input time and location. The `time` key can be a
-            ISO-formatted time string, or a `datetime.datetime` or `pd.TimeStamp` objects. 
-            The three location keys: `x1`, `x2`, and `x3` specify the location in the `sysaxes`.
-        maginput: dict
-            The magnetic field input dictionary. See the online documentation for the valid
-            keys and the corresponding models.
+        X : dict
+            Must include 'datetime', 'x1', 'x2', 'x3'
+        maginput : dict
+            Magnetic field model inputs, optionally with:
+            'E', 'alpha', 'Erest', 'R0'
 
         Returns
         -------
-        dict
-            Contains keys Lm, MLT, blocal, bmin, LStar, and xj.
+        dict : Contains Lm, MLT, blocal, bmin, Lstar, xj
         """
-        # Convert the satellite time and position into c objects.
-        ntime, iyear, idoy, ut, x1, x2, x3 = self._prepTimeLocArray(X)       
+        import ctypes
 
-        # Convert the model parameters into c objects.     
+        ntime, iyear, idoy, ut, x1, x2, x3 = self._prepTimeLocArray(X)
         maginput = self._prepMagInput(maginput)
-                
-        # Model outputs
-        doubleArrType = ctypes.c_double * ntime.value
-        lm, lstar, blocal, bmin, xj, mlt = [doubleArrType() for i in range(6)]
-        
-        if self.TMI: print("Running IRBEM-LIB make_lstar")
 
-        self._irbem_obj.make_lstar1_(ctypes.byref(ntime), ctypes.byref(self.kext), 
-                ctypes.byref(self.options), ctypes.byref(self.sysaxes), ctypes.byref(iyear),
-                ctypes.byref(idoy), ctypes.byref(ut), ctypes.byref(x1), 
-                ctypes.byref(x2), ctypes.byref(x3), ctypes.byref(maginput), 
-                ctypes.byref(lm), ctypes.byref(lstar), ctypes.byref(blocal),
-                ctypes.byref(bmin), ctypes.byref(xj), ctypes.byref(mlt))
-        self.make_lstar_output = {'Lm':lm[:], 'MLT':mlt[:], 'blocal':blocal[:],
-            'bmin':bmin[:], 'Lstar':lstar[:], 'xj':xj[:]}  
+        E = ctypes.c_double(maginput.get("E", [1.0])[0])
+        alpha = ctypes.c_double(maginput.get("alpha", [90.0])[0])
+        Erest = ctypes.c_double(maginput.get("Erest", [0.511])[0])
+        R0 = ctypes.c_double(maginput.get("R0", [1.0])[0])
+
+        doubleArrType = ctypes.c_double * ntime.value
+        lm, lstar, blocal, bmin, xj, mlt = [doubleArrType() for _ in range(6)]
+
+        if self.TMI:
+            print("Running IRBEM-LIB make_lstar with full particle input")
+
+        self._irbem_obj.make_lstar1_(
+            ctypes.byref(ntime), ctypes.byref(self.kext),
+            ctypes.byref(self.options), ctypes.byref(self.sysaxes),
+            ctypes.byref(iyear), ctypes.byref(idoy), ctypes.byref(ut),
+            ctypes.byref(x1), ctypes.byref(x2), ctypes.byref(x3),
+            ctypes.byref(maginput),
+            ctypes.byref(alpha), ctypes.byref(E), ctypes.byref(Erest), ctypes.byref(R0),
+            ctypes.byref(lm), ctypes.byref(lstar), ctypes.byref(blocal),
+            ctypes.byref(bmin), ctypes.byref(xj), ctypes.byref(mlt)
+        )
+
+        self.make_lstar_output = {
+            'Lm': lm[:], 'MLT': mlt[:], 'blocal': blocal[:],
+            'bmin': bmin[:], 'Lstar': lstar[:], 'xj': xj[:]
+        }
+
         return self.make_lstar_output
-        
+    
     def drift_shell(self, X, maginput):
         """
         This function traces a full drift shell for particles that have their 
@@ -272,6 +207,7 @@ class MagFields:
         Returns
         -------
         dict
+        
             Contains keys Lm, lstar or Φ, blocal, bmin, bmirr, XJ, POSIT, Nposit, hmin, hmin_lon
         """
         # Prep the magnetic field model inputs and samping spacetime location.
@@ -312,6 +248,7 @@ class MagFields:
     def find_mirror_point(self, X, maginput, alpha):
         """
         Find the magnitude and location of the mirror point along a field 
+    
         line traced from any given location and local pitch-angle.
 
         Parameters
@@ -414,7 +351,7 @@ class MagFields:
         'BFOOTMAG':BFOOTMAG[:]}
         return self.find_foot_point_output
         
-    def trace_field_line(self, X, maginput, R0=1):
+    def trace_field_line(self, X, maginput, R0=1, ds=None, max_length=None):
         """
         Trace a full field line which crosses the input position.
 
@@ -444,36 +381,58 @@ class MagFields:
         """        
         # specifies radius of reference surface between which field line is 
         # traced.
-        R0 = ctypes.c_double(R0) 
+        R0 = ctypes.c_double(R0)
 
         # Prep the magnetic field model inputs and samping spacetime location.
         self._prepMagInput(maginput)
         iyear, idoy, ut, x1, x2, x3 = self._prepTimeLoc(X)
-        
+
         # Output variables
         positType = ((ctypes.c_double * 3) * 3000)
         posit = positType()
-        Nposit = ctypes.c_int(-9999)      
+        Nposit = ctypes.c_int(-9999)
         lm, blocal, bmin, xj = [ctypes.c_double(-9999) for i in range(4)]
-        
+
         blocalType = (ctypes.c_double * 3000)
         blocal = blocalType()
-    
-        if self.TMI: print("Running trace_field_line. Python may",
-            "temporarily stop responding")
-        
-        self._irbem_obj.trace_field_line2_1_(ctypes.byref(self.kext), \
-                ctypes.byref(self.options),\
-                ctypes.byref(self.sysaxes), ctypes.byref(iyear),\
-                ctypes.byref(idoy), ctypes.byref(ut), ctypes.byref(x1), \
-                ctypes.byref(x2), ctypes.byref(x3), ctypes.byref(self.maginput), \
-                ctypes.byref(R0), ctypes.byref(lm), ctypes.byref(blocal), \
-                ctypes.byref(bmin), ctypes.byref(xj), ctypes.byref(posit), \
-                ctypes.byref(Nposit))
-                
-        self.trace_field_line_output = {'POSIT':np.array(posit[:Nposit.value]), \
-        "Nposit":Nposit.value, 'lm':lm.value, 'blocal':np.array(blocal[:Nposit.value]), \
-        'bmin':bmin.value, 'xj':xj.value}        
+
+        if self.TMI:
+            print("Running trace_field_line. Python may", "temporarily stop responding")
+
+        # Conditionally include ds and max_length if provided
+        if ds is not None and max_length is not None:
+            ds_c = ctypes.c_double(ds)
+            max_length_c = ctypes.c_double(max_length)
+            self._irbem_obj.trace_field_line2_1_(
+                ctypes.byref(self.kext),
+                ctypes.byref(self.options),
+                ctypes.byref(self.sysaxes), ctypes.byref(iyear),
+                ctypes.byref(idoy), ctypes.byref(ut), ctypes.byref(x1),
+                ctypes.byref(x2), ctypes.byref(x3), ctypes.byref(self.maginput),
+                ctypes.byref(R0), ctypes.byref(lm), ctypes.byref(blocal),
+                ctypes.byref(bmin), ctypes.byref(xj), ctypes.byref(posit),
+                ctypes.byref(Nposit), ctypes.byref(ds_c), ctypes.byref(max_length_c)
+            )
+        else:
+            self._irbem_obj.trace_field_line2_1_(
+                ctypes.byref(self.kext),
+                ctypes.byref(self.options),
+                ctypes.byref(self.sysaxes), ctypes.byref(iyear),
+                ctypes.byref(idoy), ctypes.byref(ut), ctypes.byref(x1),
+                ctypes.byref(x2), ctypes.byref(x3), ctypes.byref(self.maginput),
+                ctypes.byref(R0), ctypes.byref(lm), ctypes.byref(blocal),
+                ctypes.byref(bmin), ctypes.byref(xj), ctypes.byref(posit),
+                ctypes.byref(Nposit)
+            )
+
+        self.trace_field_line_output = {
+            'POSIT': np.array(posit[:Nposit.value]),
+            "Nposit": Nposit.value,
+            'lm': lm.value,
+            'blocal': np.array(blocal[:Nposit.value]),
+            'bmin': bmin.value,
+            'xj': xj.value
+        }
         return self.trace_field_line_output
         
     def find_magequator(self, X, maginput):
@@ -1139,43 +1098,42 @@ class Coords:
             return ctypes.c_int(coordSystem)
         else:
             raise ValueError('Error, coordinate axis can only be a string or int!')
-
-
 def _load_shared_object(path=None):
     """
-    Searches for and loads a shared object (.so or .dll file). If path is specified
+    Searches for and loads a shared object (.so, .dll, or .dylib file). If path is specified
     it doesn't search for the file.
     """
     if path is None:
         if (sys.platform == 'win32') or (sys.platform == 'cygwin'):
             obj_name = 'libirbem.dll'
             loader = ctypes.WinDLL
+        elif sys.platform == 'darwin':
+            obj_name = 'libirbem.dylib'
+            loader = ctypes.cdll
         else:
             obj_name = 'libirbem.so'
             loader = ctypes.cdll
+
         matched_object_files = list(pathlib.Path(__file__).parents[2].rglob(obj_name))
         assert len(matched_object_files) == 1, (
-            f'{len(matched_object_files)} .so or .dll shared object files found in '
-            f'{pathlib.Path(__file__).parents[2]} folder: {matched_object_files}.'
-            )
+            f'{len(matched_object_files)} shared object files found in '
+            f'{pathlib.Path(__file__).parents[2]}: {matched_object_files}.'
+        )
         path = matched_object_files[0]
-        
-    # Open the shared object file.
+
+    # Load the shared object
     try:
         if (sys.platform == 'win32') or (sys.platform == 'cygwin'):
-            # Some versions of ctypes (Python) need to know where msys64 binary 
-            # files are located, or ctypes is unable to load the IREBM dll.
             gfortran_path = pathlib.Path(shutil.which('gfortran.exe'))
-            os.add_dll_directory(gfortran_path.parent)  # e.g. C:\msys64\mingw64\bin
+            os.add_dll_directory(gfortran_path.parent)
             _irbem_obj = ctypes.WinDLL(str(path))
         else:
             _irbem_obj = ctypes.CDLL(str(path))
     except OSError as err:
-        if 'Try using the full path with constructor syntax.' in str(err):
-            raise OSError(f'Could not load the IRBEM shared object file in {path}') from err
-        else:
-            raise
+        raise OSError(f'Could not load the IRBEM shared object file in {path}') from err
+
     return path, _irbem_obj
+
 
 """
 These are helper functions to calculate relativistic velocity, 
