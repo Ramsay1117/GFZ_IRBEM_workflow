@@ -1,0 +1,4 @@
+[submodule "data_management"]
+	path = data_management
+	url = https://rbm9.gfz-potsdam.de/pager-wp8/data_management.git
+	branch = tests
